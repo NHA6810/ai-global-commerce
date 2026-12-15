@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { aiJson } from '@/lib/ai';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,44 +11,25 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Reply text is required' }, { status: 400 });
     }
 
-    // 关键词规则分类（完整 LLM 分类由回复分析工作流执行）
-    const text = reply.toLowerCase();
-    let classification = 'No Response';
-    if (/(price|cost|quote|多少钱|报价)/.test(text)) classification = 'Price Inquiry';
-    else if (/(sample|样品)/.test(text)) classification = 'Sample Request';
-    else if (/(technical|spec|规格|技术)/.test(text)) classification = 'Technical Inquiry';
-    else if (/(quotation|rfq|报价单)/.test(text)) classification = 'Quotation Request';
-    else if (/(negotiat|discount|议价|优惠)/.test(text)) classification = 'Negotiation';
-    else if (/(not interested|no thanks|不需要|不感兴趣)/.test(text)) classification = 'Rejection';
-    else if (/(interested|great|sounds good|感兴趣|很好)/.test(text)) classification = 'Positive Response';
+    // 真实 LLM 回复分析
+    const system = `You are an AI sales assistant analyzing a buyer's reply to an export sales email. `
+      + `Return a STRICT JSON object (no markdown) with shape: `
+      + `{"classification":string(one of "Price Inquiry"|"Sample Request"|"Technical Inquiry"|`
+      + `"Quotation Request"|"Negotiation"|"Rejection"|"Positive Response"|"No Response"),`
+      + `"intent":string(one-sentence interpretation),"next_action":string(concrete next step),`
+      + `"sentiment":string("positive"|"neutral"|"negative"),"urgency":string("high"|"medium"|"low"),`
+      + `"key_points":string[](key facts or requests mentioned)}. Be practical and specific.`;
 
-    const intentMap: Record<string, string> = {
-      'Price Inquiry': 'Customer wants pricing information',
-      'Sample Request': 'Customer requests samples before committing',
-      'Technical Inquiry': 'Customer needs technical validation',
-      'Quotation Request': 'Customer is ready for formal quotation',
-      Negotiation: 'Customer is negotiating terms',
-      Rejection: 'Customer declined; re-evaluate approach',
-      'Positive Response': 'High purchase intent, follow up promptly',
-      'No Response': 'No clear signal yet',
-    };
+    const user = `Buyer reply: "${reply}"`;
 
-    const nextMap: Record<string, string> = {
-      'Price Inquiry': 'Send quotation within 24h',
-      'Sample Request': 'Prepare sample shipment plan',
-      'Technical Inquiry': 'Share datasheets and certifications',
-      'Quotation Request': 'Generate formal quotation',
-      Negotiation: 'Prepare discount ladder',
-      Rejection: 'Log reason and revisit in 90 days',
-      'Positive Response': 'Schedule a call / send detailed proposal',
-      'No Response': 'Follow up in 3-5 business days',
-    };
-
-    const analysis = {
-      classification,
-      intent: intentMap[classification],
-      next_action: nextMap[classification],
-    };
+    const analysis = await aiJson<{
+      classification: string;
+      intent: string;
+      next_action: string;
+      sentiment: string;
+      urgency: string;
+      key_points: string[];
+    }>(req.headers, system, user, 0.3);
 
     return NextResponse.json({ analysis });
   } catch (e) {

@@ -1,7 +1,17 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { aiJson } from '@/lib/ai';
 
 export const dynamic = 'force-dynamic';
+
+interface ContentItem {
+  content_type: string;
+  language: string;
+  channel: string;
+  title: string;
+  content: string;
+  status: string;
+}
 
 export async function POST(req: Request) {
   try {
@@ -12,21 +22,36 @@ export async function POST(req: Request) {
     }
 
     const client = await db();
-    const seeds = [
+
+    // 真实 AI 营销内容生成
+    const system = `You are a global B2B marketing content strategist. Create marketing content for an export product. `
+      + `Return a STRICT JSON object (no markdown) with shape: `
+      + `{"social_post":{"title":string,"content":string(under 200 words, platform-appropriate, with hashtags)},`
+      + `"email_campaign":{"title":string,"content":string(150-220 words, professional email body with CTA)}}. `
+      + `Write in the requested language and adapt tone to the channel. Be specific, benefit-driven, and credible.`;
+
+    const user = `Product: ${product}\nLanguage: ${language || 'English'}\nChannel: ${channel || 'LinkedIn'}`;
+
+    const result = await aiJson<{
+      social_post: { title: string; content: string };
+      email_campaign: { title: string; content: string };
+    }>(req.headers, system, user, 0.7);
+
+    const seeds: ContentItem[] = [
       {
         content_type: 'social_post',
-        language,
-        channel,
-        title: `${product} — Built for Global Markets`,
-        content: `We are proud to introduce ${product}, engineered for reliability and performance.\n\n✅ Precision manufacturing\n✅ Competitive pricing for global buyers\n✅ Flexible OEM/ODM support\n\nContact us to learn more. #Manufacturing #Export #${channel}`,
+        language: language || 'en',
+        channel: channel || 'LinkedIn',
+        title: result.social_post.title,
+        content: result.social_post.content,
         status: 'pending',
       },
       {
         content_type: 'email_campaign',
-        language,
+        language: language || 'en',
         channel: 'Email Marketing',
-        title: `Partner with us: ${product} supply partnership`,
-        content: `Dear Procurement Team,\n\nWe supply high-quality ${product} at competitive prices with reliable lead times. We would welcome the opportunity to discuss a supply partnership.\n\nBest regards,\nYour Export Team`,
+        title: result.email_campaign.title,
+        content: result.email_campaign.content,
         status: 'pending',
       },
     ];

@@ -1,7 +1,21 @@
 import { NextResponse } from 'next/server';
 import { db } from '@/lib/db';
+import { aiJson } from '@/lib/ai';
 
 export const dynamic = 'force-dynamic';
+
+interface ProductAnalysis {
+  product_name: string;
+  category: string;
+  hs_code: string;
+  export_score: number;
+  price_min: number;
+  price_max: number;
+  recommended_countries: string[];
+  buyer_types: string[];
+  opportunities: string[];
+  improvement: string[];
+}
 
 export async function POST(req: Request) {
   try {
@@ -19,20 +33,24 @@ export async function POST(req: Request) {
       .single();
     if (error) throw new Error(error.message);
 
-    // 产品分析：先入库并返回结构化结果（真实数据由 LLM 工作流填充）
-    const analysis = {
-      product_name: name,
-      category: category || 'Uncategorized',
-      hs_code: hs_code || 'Unknown',
-      export_score: 0,
-      price_min: 0,
-      price_max: 0,
-      recommended_countries: [],
-      buyer_types: [],
-      opportunities: [],
-      improvement: [],
-      pending: true,
-    };
+    // 真实 AI 产品分析：评估出口潜力、定价、目标市场与买家类型
+    const system = `You are a senior B2B export analyst for Chinese manufacturers selling globally. `
+      + `Analyze the export potential of a product and return a STRICT JSON object (no markdown, no extra text) with exactly these fields: `
+      + `{"product_name":string,"category":string,"hs_code":string,"export_score":number(0-100),"price_min":number(USD),`
+      + `"price_max":number(USD),"recommended_countries":string[](2-5 target countries with reasons embedded in analysis),`
+      + `"buyer_types":string[](2-4 typical B2B buyer types),"opportunities":string[](2-4 market opportunities),`
+      + `"improvement":string[](2-4 product/export improvement suggestions)}. `
+      + `Be concrete, data-driven and practical.`;
+
+    const user = `Product: ${name}\nCategory: ${category || 'N/A'}\nHS Code: ${hs_code || 'N/A'}\nDescription: ${description || 'N/A'}`;
+
+    const analysis = await aiJson<ProductAnalysis>(req.headers, system, user, 0.3);
+
+    // 持久化分析结果到 specs
+    await client
+      .from('products')
+      .update({ specs: { analysis, analyzed_at: new Date().toISOString() } })
+      .eq('id', data.id);
 
     return NextResponse.json({ analysis, product: data });
   } catch (e) {
